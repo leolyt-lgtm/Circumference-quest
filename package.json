@@ -1,8 +1,8 @@
 {
-  "name": "circumference-quest-netlify",
-  "version": "1.0.0",
+  "name": "classroom-multi-game-folder",
+  "version": "2.0.0",
   "private": true,
-  "description": "Circumference Quest: Pi-Monsters Battle \u2014 Primary 6 Math RPG with Netlify Blobs Cloud Storage",
+  "description": "Multi-Game Classroom Folder with Shared Netlify Blobs Cloud Storage",
   "dependencies": {
     "@netlify/blobs": "^10.4.0"
   }

@@ -1,0 +1,17 @@
+{
+  "portalTitle": "Classroom Learning Game Arcade",
+  "portalSubtitle": "Pick a game below to play and save your best score to the cloud!",
+  "games": [
+    {
+      "gameId": "circumference",
+      "file": "circumference.html",
+      "title": "Circumference Quest: Pi-Monsters Battle",
+      "subject": "Mathematics",
+      "grade": "Primary 6",
+      "badge": "P6 Math • 6B Unit 13",
+      "description": "Battle 4 Pi-Monsters across 200 verified questions covering semi-circles, composite shapes, concentric paths, running tracks, clocks, and wheels.",
+      "icon": "⭕",
+      "gradient": "linear-gradient(135deg, #4338ca, #7c3aed, #db2777)"
+    }
+  ]
+}

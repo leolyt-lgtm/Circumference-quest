@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>New Classroom Game Template</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: 'Segoe UI', system-ui, sans-serif;
+    background: linear-gradient(135deg, #0f172a, #1e3a8a, #0ea5e9);
+    min-height: 100vh;
+    color: #1e293b;
+    padding: 20px;
+  }
+  .wrap { max-width: 780px; margin: 0 auto; }
+  .card {
+    background: #fff;
+    border-radius: 18px;
+    padding: 22px;
+    box-shadow: 0 14px 34px rgba(0,0,0,0.28);
+    margin-bottom: 18px;
+  }
+  .top { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 14px; }
+  .pill { font-size: 0.8rem; font-weight: 800; padding: 5px 12px; border-radius: 999px; background: #e2e8f0; }
+  .pill.cloud { background: #dcfce7; color: #166534; }
+  .pill.local { background: #fef3c7; color: #92400e; }
+  .row { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
+  input { padding: 10px 12px; border: 2px solid #cbd5e1; border-radius: 10px; font-weight: 700; flex: 1; min-width: 120px; }
+  button, a.btn {
+    border: none; border-radius: 10px; padding: 10px 16px; font-weight: 800; cursor: pointer;
+    background: #4f46e5; color: #fff; text-decoration: none; display: inline-flex; align-items: center; gap: 6px;
+  }
+  button.red { background: #ef4444; }
+  table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
+  th, td { text-align: left; padding: 8px; border-bottom: 1px solid #e2e8f0; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="card">
+    <div class="top">
+      <h2>🧩 Starter Game Template (Shared Netlify Blobs)</h2>
+      <div style="display:flex;gap:8px;align-items:center;">
+        <span id="syncPill" class="pill">⏳ Connecting...</span>
+        <a href="index.html" class="btn" style="background:#334155;">🏠 All Games</a>
+      </div>
+    </div>
+    <p style="font-size:0.9rem;color:#475569;margin-bottom:14px;">
+      Change <code>GAME_ID</code> in the script below to give any new HTML game its own 50-student cloud leaderboard automatically!
+    </p>
+    <div class="row">
+      <input id="cClass" placeholder="Class (e.g. 6A)" />
+      <input id="cNo" type="number" placeholder="No. (e.g. 5)" />
+      <input id="cName" placeholder="Student Name" />
+      <input id="cPts" type="number" placeholder="Points (e.g. 100)" />
+      <button id="btnSave">☁️ Save Test Score</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="top">
+      <h3>🏆 Live Leaderboard (<span id="gameLabel"></span>)</h3>
+      <button id="btnClear" class="red">🗑️ Clear (PIN 6666)</button>
+    </div>
+    <table>
+      <thead><tr><th>#</th><th>Class</th><th>No.</th><th>Name</th><th>Best Points</th></tr></thead>
+      <tbody id="lbBody"><tr><td colspan="5">Loading...</td></tr></tbody>
+    </table>
+  </div>
+</div>
+
+<script>
+// STEP 1: Change GAME_ID for every new standalone HTML game you create!
+const GAME_ID = "demo_template";
+const API_URL = `/.netlify/functions/records?game=${encodeURIComponent(GAME_ID)}`;
+const LOCAL_KEY = `local_game_${GAME_ID}`;
+
+document.getElementById("gameLabel").textContent = GAME_ID;
+let currentPlayer = null;
+
+async function fetchRecords() {
+  const pill = document.getElementById("syncPill");
+  try {
+    const res = await fetch(`${API_URL}&t=${Date.now()}`, { cache: "no-store" });
+    const data = await res.json();
+    if (!res.ok || !data.ok) throw new Error(data.error);
+    pill.className = "pill cloud";
+    pill.textContent = `☁️ Netlify Blobs Live (${data.count}/50)`;
+    renderTable(data.records || []);
+  } catch {
+    pill.className = "pill local";
+    pill.textContent = "💾 Local Preview";
+    renderTable(JSON.parse(localStorage.getItem(LOCAL_KEY) || "[]"));
+  }
+}
+
+async function saveRecord(record, useBeacon = false) {
+  record.game = GAME_ID;
+  const payload = JSON.stringify(record);
+  if (useBeacon && navigator.sendBeacon) {
+    navigator.sendBeacon(API_URL, new Blob([payload], { type: "application/json" }));
+    return;
+  }
+  try {
+    const res = await fetch(API_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: payload,
+      keepalive: true
+    });
+    const data = await res.json();
+    if (!res.ok || !data.ok) throw new Error(data.error);
+  } catch {
+    const list = JSON.parse(localStorage.getItem(LOCAL_KEY) || "[]");
+    const id = `${record.className.toUpperCase()}_${record.classNo}_${record.name.toLowerCase()}`;
+    const idx = list.findIndex((r) => r.id === id);
+    const merged = { id, ...record, bestPoints: Math.max(record.points || 0, idx >= 0 ? list[idx].bestPoints || 0 : 0) };
+    if (idx >= 0) list[idx] = merged; else list.push(merged);
+    localStorage.setItem(LOCAL_KEY, JSON.stringify(list));
+  }
+  fetchRecords();
+}
+
+function renderTable(list) {
+  const body = document.getElementById("lbBody");
+  if (!list.length) {
+    body.innerHTML = `<tr><td colspan="5" style="color:#64748b;">No records yet.</td></tr>`;
+    return;
+  }
+  body.innerHTML = list.map((r, i) => `
+    <tr>
+      <td>${i + 1}</td>
+      <td>${r.className}</td>
+      <td>${r.classNo}</td>
+      <td><strong>${r.name}</strong></td>
+      <td><strong>${r.bestPoints || 0}</strong></td>
+    </tr>
+  `).join("");
+}
+
+document.getElementById("btnSave").addEventListener("click", () => {
+  const className = document.getElementById("cClass").value.trim().toUpperCase();
+  const classNo = document.getElementById("cNo").value.trim();
+  const name = document.getElementById("cName").value.trim();
+  const points = Number(document.getElementById("cPts").value) || 0;
+  if (!className || !classNo || !name) return alert("Enter class, number, and name.");
+  currentPlayer = { className, classNo, name, points, bestPoints: points, levelIdx: 0, bestLevelIdx: 0 };
+  saveRecord(currentPlayer);
+});
+
+document.getElementById("btnClear").addEventListener("click", async () => {
+  const pin = prompt("Enter Teacher PIN (6666):");
+  if (!pin) return;
+  try {
+    const res = await fetch(`${API_URL}&pin=${encodeURIComponent(pin)}`, {
+      method: "DELETE",
+      headers: { "x-teacher-pin": pin }
+    });
+    const data = await res.json();
+    if (!res.ok || !data.ok) throw new Error(data.error);
+  } catch {}
+  localStorage.removeItem(LOCAL_KEY);
+  fetchRecords();
+});
+
+window.addEventListener("pagehide", () => { if (currentPlayer) saveRecord(currentPlayer, true); });
+fetchRecords();
+</script>
+</body>
+</html>

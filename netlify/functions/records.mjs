@@ -1,6 +1,6 @@
 import { getStore } from "@netlify/blobs";
 
-const STORE_NAME = "circumference-quest-records";
+const DEFAULT_GAME = "circumference";
 const MAX_RECORDS = 50;
 const TEACHER_PIN = "6666";
 
@@ -9,13 +9,30 @@ const JSON_HEADERS = {
   "Cache-Control": "no-store, no-cache, must-revalidate"
 };
 
+function sanitizeGameId(raw) {
+  const cleaned = String(raw || "")
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]/g, "_")
+    .replace(/_+/g, "_")
+    .replace(/^_|_$/g, "")
+    .slice(0, 40);
+  return cleaned || DEFAULT_GAME;
+}
+
+function getStoreNameForGame(gameId) {
+  // Keep original store name for Circumference Quest so existing student records stay intact
+  if (gameId === "circumference" || gameId === "6b_ch13") {
+    return "circumference-quest-records";
+  }
+  return `game-records-${gameId}`;
+}
+
 function makeSafeKey(rawId) {
-  // Produce a deterministic, blob-safe key from normalized player ID
   const cleaned = String(rawId || "")
     .trim()
     .toLowerCase()
     .replace(/\s+/g, "_");
-  // Encode UTF-8 characters (e.g. Chinese names) cleanly to hex/base64url
   const encoded = Buffer.from(cleaned, "utf8").toString("base64url");
   return `player:${encoded}`;
 }
@@ -37,14 +54,41 @@ export default async (req, context) => {
     return new Response(null, { status: 204, headers: JSON_HEADERS });
   }
 
+  const url = new URL(req.url);
+  let parsedBody = null;
+
+  if (req.method === "POST") {
+    const rawBodyText = await req.text();
+    if (!rawBodyText) {
+      return new Response(
+        JSON.stringify({ ok: false, error: "Empty request body." }),
+        { status: 400, headers: JSON_HEADERS }
+      );
+    }
+    try {
+      parsedBody = JSON.parse(rawBodyText);
+    } catch {
+      return new Response(
+        JSON.stringify({ ok: false, error: "Invalid JSON payload." }),
+        { status: 400, headers: JSON_HEADERS }
+      );
+    }
+  }
+
+  const gameId = sanitizeGameId(
+    url.searchParams.get("game") || (parsedBody && parsedBody.game) || DEFAULT_GAME
+  );
+  const storeName = getStoreNameForGame(gameId);
+
   let store;
   try {
-    // Always instantiate getStore INSIDE the handler with strong consistency
-    store = getStore({ name: STORE_NAME, consistency: "strong" });
+    // Always instantiate getStore inside the handler with strong consistency
+    store = getStore({ name: storeName, consistency: "strong" });
   } catch (err) {
     return new Response(
       JSON.stringify({
         ok: false,
+        game: gameId,
         error: "Netlify Blobs store unavailable in this environment.",
         details: err?.message || String(err)
       }),
@@ -53,9 +97,7 @@ export default async (req, context) => {
   }
 
   try {
-    const url = new URL(req.url);
-
-    // ================= GET: Read all student records =================
+    // ================= GET: Read all student records for this game =================
     if (req.method === "GET") {
       const { blobs } = await store.list({ prefix: "player:" });
       const fetched = await Promise.all(
@@ -71,6 +113,8 @@ export default async (req, context) => {
       return new Response(
         JSON.stringify({
           ok: true,
+          game: gameId,
+          store: storeName,
           storage: "netlify-blobs",
           count: records.length,
           max: MAX_RECORDS,
@@ -80,26 +124,9 @@ export default async (req, context) => {
       );
     }
 
-    // ================= POST: Save / update a student record =================
+    // ================= POST: Save / update a student record for this game =================
     if (req.method === "POST") {
-      const rawText = await req.text();
-      if (!rawText) {
-        return new Response(
-          JSON.stringify({ ok: false, error: "Empty request body." }),
-          { status: 400, headers: JSON_HEADERS }
-        );
-      }
-
-      let data;
-      try {
-        data = JSON.parse(rawText);
-      } catch {
-        return new Response(
-          JSON.stringify({ ok: false, error: "Invalid JSON payload." }),
-          { status: 400, headers: JSON_HEADERS }
-        );
-      }
-
+      const data = parsedBody;
       const className = String(data.className || "").trim();
       const classNo = String(data.classNo || "").trim();
       const name = String(data.name || "").trim();
@@ -122,7 +149,8 @@ export default async (req, context) => {
           return new Response(
             JSON.stringify({
               ok: false,
-              error: `Classroom storage limit reached (${MAX_RECORDS} students max). Please ask your teacher to clear old records in Teacher Admin.`
+              game: gameId,
+              error: `Classroom storage limit reached (${MAX_RECORDS} students max for this game). Ask your teacher to clear old records in Teacher Admin.`
             }),
             { status: 403, headers: JSON_HEADERS }
           );
@@ -137,7 +165,6 @@ export default async (req, context) => {
       const incomingBestLevel = Number(data.bestLevelIdx) || 0;
       const existingBestLevel = Number(existing?.bestLevelIdx) || 0;
 
-      // Union used question IDs so questions are never repeated even across devices
       const usedSet = new Set([
         ...(Array.isArray(existing?.usedIds) ? existing.usedIds : []),
         ...(Array.isArray(data.usedIds) ? data.usedIds : [])
@@ -145,6 +172,7 @@ export default async (req, context) => {
 
       const merged = {
         id: normalizedId,
+        game: gameId,
         className: className.toUpperCase(),
         classNo,
         name,
@@ -153,12 +181,14 @@ export default async (req, context) => {
         bestPoints: Math.max(existingBest, incomingBest, incomingPoints),
         levelIdx: incomingLevel,
         bestLevelIdx: Math.max(existingBestLevel, incomingBestLevel, incomingLevel),
+        levelLabel: data.levelLabel || existing?.levelLabel || "",
         correctInLevel: Number(data.correctInLevel) || 0,
         lives: typeof data.lives === "number" ? data.lives : (existing?.lives ?? 3),
         solvedCount: Math.max(Number(existing?.solvedCount) || 0, Number(data.solvedCount) || 0),
         completed: Boolean(existing?.completed || data.completed),
         remediationFamily: data.remediationFamily || null,
-        usedIds: Array.from(usedSet).slice(0, 200),
+        usedIds: Array.from(usedSet).slice(0, 300),
+        extra: data.extra !== undefined ? data.extra : (existing?.extra ?? null),
         updatedAt: Date.now()
       };
 
@@ -167,6 +197,8 @@ export default async (req, context) => {
       return new Response(
         JSON.stringify({
           ok: true,
+          game: gameId,
+          store: storeName,
           storage: "netlify-blobs",
           record: merged
         }),
@@ -174,7 +206,7 @@ export default async (req, context) => {
       );
     }
 
-    // ================= DELETE: Clear records (Teacher PIN required) =================
+    // ================= DELETE: Clear records for this game (Teacher PIN required) =================
     if (req.method === "DELETE") {
       const pin = req.headers.get("x-teacher-pin") || url.searchParams.get("pin") || "";
       if (pin !== TEACHER_PIN) {
@@ -189,7 +221,7 @@ export default async (req, context) => {
         const blobKey = makeSafeKey(targetId);
         await store.delete(blobKey);
         return new Response(
-          JSON.stringify({ ok: true, deletedId: targetId }),
+          JSON.stringify({ ok: true, game: gameId, deletedId: targetId }),
           { status: 200, headers: JSON_HEADERS }
         );
       }
@@ -198,7 +230,7 @@ export default async (req, context) => {
       await Promise.all(blobs.map((b) => store.delete(b.key)));
 
       return new Response(
-        JSON.stringify({ ok: true, cleared: true, deletedCount: blobs.length }),
+        JSON.stringify({ ok: true, game: gameId, cleared: true, deletedCount: blobs.length }),
         { status: 200, headers: JSON_HEADERS }
       );
     }
@@ -211,6 +243,7 @@ export default async (req, context) => {
     return new Response(
       JSON.stringify({
         ok: false,
+        game: gameId,
         error: "Server error while accessing Netlify Blobs.",
         details: err?.message || String(err)
       }),
